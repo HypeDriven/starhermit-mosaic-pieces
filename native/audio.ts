@@ -34,7 +34,6 @@ export function loadSfx(): void {
   for (const name of new Set(Object.values(SFX))) {
     loadClip(`sfx/${name}.opus`).then((c) => { clips.set(name, c); }, (e: unknown) => console.warn(`sfx ${name}: ${String(e)}`));
   }
-  renderDrone().then((c) => { droneClip = c; }, (e: unknown) => console.warn(`audio: ${String(e)}`));
 }
 /** A hidden window holds the ambience. */
 export function setSuspended(on: boolean): void { suspended = on; }
@@ -73,7 +72,17 @@ async function renderDrone(): Promise<AudioClip> {
 }
 
 /** Each frame, once the mixer runs and the drone is rendered: the ambience on or off. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    renderDrone().then((c) => { droneClip = c; }, (e: unknown) => console.warn(`audio: ${String(e)}`));
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running" || !droneClip) return;
   try {
     const on = ambienceOn && !suspended;
