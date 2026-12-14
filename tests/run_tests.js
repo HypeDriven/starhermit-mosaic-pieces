@@ -104,6 +104,25 @@ section('hints call the legal-action API');
   eq(s.terminalReason, 'completed', 'terminal reason completed');
 }
 
+section('marking hints');
+{
+  const initial = R.newGame(11, { cols: 3, rows: 3, needRotation: true });
+  const piece = initial.pieces.find((candidate) => candidate.rot !== 0);
+  const cmd = { type: 'mark', piece: piece.id };
+  const marked = R.applyCommand(initial, cmd, { strict: true });
+  eq(marked.markedCell, piece.cell, 'hint marks the home cell');
+  eq(marked.selected, piece.id, 'hint keeps the piece selected');
+  eq(marked.moves, 0, 'hint does not place the piece');
+  eq(marked.pieces[piece.id].rot, piece.rot, 'hint does not rotate the piece');
+  eq(marked.hintsUsed, 1, 'hint retains the score cost');
+  eq(R.replay(11, initial.ruleset, 'practice', [cmd]).finalHash, R.stateHash(marked), 'mark replays deterministically');
+  let ordered = R.newGame(11, { cols: 3, rows: 3, orderedReveal: true });
+  eq(R.markablePiece(ordered), 0, 'a covered home cannot be marked');
+  ordered = R.applyCommand(ordered, { type: 'place', piece: 0, cell: 0 }, { strict: true });
+  const next = R.markablePiece(ordered);
+  ok(next === 1 || next === 3, 'a mark can follow either newly revealed neighbor');
+}
+
 section('terminal states');
 {
   let s = R.newGame(5, { cols: 2, rows: 2, moveLimit: 2, theme: 'default', label: 't' }, 'challenge');
@@ -238,6 +257,22 @@ section('golden sessions');
   eq(R.stateHash(finA), R.stateHash(finB), 'interrupted+resumed matches uninterrupted');
 }
 
+section('ordered reveal');
+{
+  const challenge = CHALLENGES.find((item) => item.id === 'ch-reveal');
+  const start = R.newGame(challenge.seed, challenge.ruleset, 'challenge');
+  ok(!R.isCellRevealed(start, 1), 'neighbor covered before first tile');
+  ok(R.canPlace(start, 1, 1), 'covered home rejects placement');
+  ok(R.canPlace(start, 1, 0), 'revealed cell rejects the wrong tile');
+  const solved = start.pieces.map((p) => ({ type: 'place', piece: p.id, cell: p.cell }));
+  const first = R.applyCommand(start, solved[0], { strict: true });
+  ok(R.isCellRevealed(first, 1) && R.isCellRevealed(first, 3), 'first tile reveals orthogonal neighbors');
+  ok(!R.isCellRevealed(first, 4), 'diagonal stays covered');
+  const end = solved.reduce((state, command) => R.applyCommand(state, command, { strict: true }), start);
+  eq(end.status, 'complete', 'full row-major placement completes');
+  eq(R.replay(challenge.seed, challenge.ruleset, 'challenge', solved).finalHash, R.stateHash(end), 'reveal replays deterministically');
+}
+
 section('content validation');
 {
   eq(JOURNEY.length, 40, 'journey has 40 stages');
@@ -245,8 +280,13 @@ section('content validation');
   const bad = results.filter(r => !r.ok);
   eq(bad.length, 0, bad.length ? 'content problems: ' + JSON.stringify(bad[0]) : 'all content validates');
   eq(LESSONS.length, 3, 'three lessons');
-  eq(CHALLENGES.length, 3, 'three challenges');
-  eq(PRACTICE.length, 3, 'three practice presets');
+  eq(CHALLENGES.length, 4, 'four challenges');
+  eq(PRACTICE.length, 6, 'three size presets plus three ladder presets');
+  eq(PRACTICE.filter(p => p.id.startsWith('ladder-')).map(p => p.ruleset.cols * p.ruleset.rows), [24, 48, 64], 'piece-count ladder tile counts');
+  for (const p of PRACTICE) {
+    const fin = solveDirect(R.newGame(7, p.ruleset, 'practice'));
+    eq([fin.status, fin.moves], ['complete', p.ruleset.cols * p.ruleset.rows], 'practice preset ' + p.id + ' completes at par');
+  }
   // every journey stage is completable
   for (const st of JOURNEY) {
     const fin = solveDirect(R.newGame(st.seed, st.ruleset, 'journey'));
@@ -255,7 +295,17 @@ section('content validation');
   // daily immutability
   const d1 = dailyContent('2026-08-29'), d2 = dailyContent('2026-08-29'), d3 = dailyContent('2026-08-30');
   eq(d1.seed, d2.seed, 'daily seed stable within a day');
-  ok(d1.seed !== d3.seed || true, 'different day may differ');
+  ok(d1.seed !== d3.seed, 'different days have distinct seeds');
+  ok(!d1.ruleset.dailyPicture, 'older daily replays keep their original rules');
+  const pictures = new Set();
+  for (let day = 3; day < 369; day++) {
+    const date = R.utcDateStr(new Date(Date.UTC(2026, 11, day)));
+    const daily = dailyContent(date);
+    const puzzle = R.genPuzzle(daily.seed, daily.ruleset);
+    const palette = R.picturePalette(daily.ruleset.theme, daily.seed, true);
+    pictures.add(`${daily.ruleset.cols}:${puzzle.pieces.map(piece => palette[piece.colorIndex]).join(',')}`);
+  }
+  eq(pictures.size, 366, 'each daily picture in the first year is distinct');
   ok(/^\d{4}-\d{2}-\d{2}$/.test(R.utcDateStr(new Date())), 'utc date format');
 }
 
@@ -327,6 +377,30 @@ section('server submission validation');
     score: R.score(j), elapsedMs: 45000, assists: { hints: 0, undos: 1 },
     invalidActions: j.invalidActions, finalHash: R.stateHash(j)
   }), null, 'journey submission with undo accepted');
+}
+
+section('gallery: photo and mystery rulesets');
+{
+  // a 6x4 photo: two blocks of colour, snapped to a 2-colour palette
+  const px = []; for (let i = 0; i < 24; i++) px.push(i % 6 < 3 ? 200 : 20, i % 6 < 3 ? 30 : 160, 40, 255);
+  const ph = R.photoFromPixels(px, 24);
+  eq(ph.cells.length, 24, 'photo has a colour index per cell');
+  ok(ph.palette.length <= 6 && ph.palette.every(c => /^#[0-9a-f]{6}$/.test(c)), 'photo palette is at most six hex colours');
+  ok(ph.cells.every(i => i < ph.palette.length), 'photo cells index the palette');
+  eq(ph.cells[0] === ph.cells[1] && ph.cells[0] !== ph.cells[5], true, 'photo keeps the two colour blocks apart');
+  const rs = { cols: 6, rows: 4, theme: 'default', label: 'p', photo: ph, mystery: true, fixedPicture: true };
+  const g = R.newGame(99, rs, 'practice');
+  eq(g.ruleset.photo, ph, 'photo survives normalizeRuleset');
+  ok(g.ruleset.mystery && g.ruleset.fixedPicture, 'mystery and fixedPicture survive normalizeRuleset');
+  eq(g.pieces.map(p => p.colorIndex), ph.cells, 'tiles take the photo colours');
+  eq(R.picturePalette('default', 99, false, ph), ph.palette, 'photo palette is the board palette');
+  eq(R.deserialize(R.serialize(g)).ruleset.photo, ph, 'photo round-trips through save');
+  let bad = null; try { R.newGame(1, { ...rs, photo: { palette: ['red'], cells: ph.cells } }); } catch (e) { bad = e.code || e.message; }
+  ok(bad, 'a malformed photo is rejected');
+  bad = null; try { R.newGame(1, { ...rs, photo: { palette: ph.palette, cells: [0] } }); } catch (e) { bad = e.code || e.message; }
+  ok(bad, 'a photo with the wrong cell count is rejected');
+  const a = R.newGame(1234, { cols: 6, rows: 4, theme: 'forest', label: 'x' }, 'practice'), b = R.newGame(1234, { cols: 6, rows: 4, theme: 'forest', label: 'x' }, 'practice');
+  eq(a.pieces.map(p => p.colorIndex), b.pieces.map(p => p.colorIndex), 'the same picture number is the same picture');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

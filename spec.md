@@ -4,7 +4,7 @@
 **Genre:** single-player assembly puzzle (tile placement with optional rotation).
 **Players:** 1, plus asynchronous score comparison through validated leaderboards.
 **Session length:** 40 s (a 2×2 lesson) to ~8 minutes (a 7×7 capstone stage).
-**Platforms:** a StarHermit engine script game (engine 1.55.0, host API minor 55), played natively by
+**Platforms:** a StarHermit engine script game (engine 1.62.0, host API minor 62), played natively by
 the StarHermit client and in desktop and mobile browsers (portrait and landscape) by the engine's web runtime.
 **Rendering:** `starhermit:scene` (three.js r185 names) drawing the gallery-desk diorama, with a complete
 accessible mirror of the tray and board (`starhermit:ui` buttons) that is fully playable on its own.
@@ -20,7 +20,7 @@ finished when all of them are down.
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`, `server=score-script.js`, one `control.<action>` line per keyboard action, `engine.group.*` and `engine.gamepad.*` defaults. |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, capabilities `platform,storage,clipboard`, `server=score-script.js`, one `control.<action>` line per keyboard action, `engine.group.*` and `engine.gamepad.*` defaults. |
 | `index.html`, `starhermit-files.json` | The web loader and file index `npm run package` (`starhermit package --web .`) writes; never edited by hand. |
 | `native/main.ts` | Entry module: the screen state, the round (the one validated command path), the round clock on fixed steps, lessons, progression, achievements, personal bests, posting to the leaderboard, the saved round, and input (actions, the board cursor, pointer and touch on the desk). |
 | `native/screens.ts` | Every screen and the round's shell (top bar, rails, HUD, goal thumbnail, bottom tray, drawers, toasts) in `starhermit:ui`. |
@@ -51,8 +51,8 @@ image rendered from the same palette. *Rules out:* photographic jigsaw scans, in
 shapes that must be matched by silhouette, and any tile whose identity depends on its neighbours.
 
 **2. Every rule the game knows, the game will tell you.** Hints, lessons and legal-target
-highlighting all call the same functions play does (`legalTargetsFor`, `hintFor`, `canPlace`).
-*Rules in:* an always-available hint that performs a real legal move; an explanation string for
+highlighting all call the same functions play does (`legalTargetsFor`, `markablePiece`, `canPlace`).
+*Rules in:* a hint that marks one open home cell and keeps its piece in hand; an explanation string for
 every rejection. *Rules out:* a separate "tutorial mode" implementation of the rules, and silent
 refusals.
 
@@ -120,7 +120,8 @@ All rules live in `rules.js` and are re-executed verbatim by `server.js` when a 
 | `select {piece}` | active round, piece exists and is unplaced | sets `state.selected`; not written to the command log |
 | `rotate {piece, rotations=1}` | active round, piece unplaced | `rot = (rot + rotations) mod 4` |
 | `place {piece, cell}` | `canPlace`: active, piece exists and unplaced, cell in bounds and free, and `rot === 0` when `needRotation` | pushes an undo snapshot, fills the cell, `moves += 1`, clears the selection |
-| `hint {}` | active, `hintFor` finds a move | `hintsUsed += 1`, then *performs* the move — the first tray piece that is spun is straightened, otherwise the first piece that fits its home cell is placed |
+| `mark {piece}` | active, piece is in the tray and its home cell is open and revealed | increments hints, selects the piece and marks its home for manual rotation and placement |
+| `hint {}` | retained for earlier replays | plays the original rotate or placement action |
 | `undo {}` | history non-empty **and** mode is not `daily` or `challenge` | pops the snapshot, `undosUsed += 1` |
 | `timeup {}` | `timeLimitSec > 0` | `status = failed`, reason `time-limit` |
 | `elapsed {ms}` | `0 ≤ ms ≤ 24 h` | sets `elapsedMs`; not logged |
@@ -185,8 +186,9 @@ a state from scratch, dropping duplicate command ids, and returns hashes plus th
 |---|---|---|---|---|
 | Learn | 3 lessons (`LESSONS`): place, rotate, hint+undo | no | yes | 2×2, 2×2 rotate, 3×2. Runs on the `practice` rules mode; step gating in `_checkLesson`. |
 | Journey | 40 stages (`JOURNEY`) | submitted to the `chase` board | yes | Sequential unlock: stage *n* requires *n−1* complete. |
-| Daily | `dailyContent(utcDate)` | yes, `daily` board | **no** | Seed and ruleset derived from the UTC date; three variants by `seed % 3`: 4×4 rotate, 5×4 rotate, 5×5. |
-| Practice | 3 presets: Relaxed 3×3, Standard 4×4 rotate, Expert 6×6 rotate | no | yes | Fresh random seed on every start and every retry. |
+| Daily | `dailyContent(utcDate)` | yes, `daily` board | **no** | Seed and ruleset derived from the UTC date; three variants by `seed % 3`: 4×4 rotate, 5×4 rotate, 5×5. Starting 2026-12-03, each board has a decorated picture with a date-specific glaze and tile pattern. Completing it keeps that picture in Profile → Daily trophies. |
+| Practice | 3 presets: Relaxed 3×3, Standard 4×4 rotate, Expert 6×6 rotate; plus a piece-count ladder of 24 (6×4), 48 (8×6, rotate) and 64 (8×8, rotate) pieces, labelled by tile count (`{n} pieces`, with the board size as the sub-label) | no | yes | Fresh random seed on every start and every retry. The ladder tops out at 64 tiles: that is the largest board whose tray and cell mirror stay legible at 390×844. |
+| Gallery | 5 categories (the themes) × 9,999 numbered pictures, at 24, 48 or 64 pieces; an optional *Mystery picture*; or *Use my photo* | no | yes | Runs on the `practice` rules mode. The picture number fixes the seed (`number × 7919 + 17`), so a number is always the same picture, and *Play again* keeps it (`fixedPicture`). *Mystery picture* (`mystery`) covers the goal image, the HUD thumbnail and the goal glyph of every board-cell button until a tile lands in that cell; cells stay placeable, and a wrong cell is rejected as ever. *Use my photo* opens the runtime's file picker (`files.open`, png/jpg/webp), cuts the picture to the board (one cell colour per board cell, snapped to at most six colours by k-means in `photoFromPixels`) and stores it in the ruleset as `photo {palette, cells}`, so it saves, resumes and replays like any ruleset; the photo itself is never kept. A file that cannot be decoded shows "That file could not be used as a picture." |
 | Challenge | 3 goals: *Perfect Fit* (4×4, 16-move limit), *Gallery Sprint* (4×4 rotate, 180 s), *Panorama* (8×4 rotate) | `chase` board | **no** | Fixed seeds, so results are comparable. |
 | Score chase | Leaderboard viewer | — | — | Reads the daily board for today and the all-time `chase` board. |
 
@@ -258,6 +260,7 @@ title ─ Settings → (back to title)
 title ─ Play → mode select ─┬─ learn → setup → active
                             ├─ journey → setup → active
                             ├─ daily → setup → active
+                            ├─ gallery (category, picture number, pieces, mystery, own photo) → setup → active
                             ├─ practice → setup → active
                             ├─ challenge → setup → active
                             └─ score chase (leaderboards)
@@ -616,9 +619,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -630,4 +633,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

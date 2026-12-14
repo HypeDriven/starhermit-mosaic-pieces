@@ -17,7 +17,8 @@ import { compareResults } from './rules.js';
 
 export const DEFAULT_PROGRESS = Object.freeze({
   journeyCompleted: 0, achievements: [], daysPlayed: [], totalTimeMs: 0, displayName: 'Guest',
-  best: {} // board ('daily'|'chase') -> {score, elapsedMs, invalidActions, date?}
+  best: {}, // board ('daily'|'chase') -> {score, elapsedMs, invalidActions, date?}
+  dailyTrophies: [],
 });
 
 const THEME_IDS = ['default', 'forest', 'ocean', 'sunset', 'plum'];
@@ -53,6 +54,7 @@ export function normalize(raw) {
     totalTimeMs: Math.max(0, num(p.totalTimeMs)),
     displayName: typeof p.displayName === 'string' && p.displayName ? p.displayName : 'Guest',
     best: cleanBest(p.best),
+    dailyTrophies: [...new Set(strings(p.dailyTrophies).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)))].sort().reverse(),
   };
 }
 
@@ -77,6 +79,7 @@ export function mergeProgress(local, remote) {
     achievements: [...new Set([...(a.achievements || []), ...(b.achievements || [])])],
     daysPlayed: [...new Set([...(a.daysPlayed || []), ...(b.daysPlayed || [])])].sort(),
     totalTimeMs: Math.max(num(a.totalTimeMs), num(b.totalTimeMs)),
+    dailyTrophies: [...new Set([...(a.dailyTrophies || []), ...(b.dailyTrophies || [])])].sort().reverse(),
     best,
   };
 }

@@ -32,8 +32,8 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyTheme, initStyles } from "./style.ts";
 
-export type Screen = "title" | "mode" | "learn" | "journey" | "practice" | "challenge" | "setup" | "pause" | "results" | "help"
-  | "settings" | "profile" | "leaderboard" | "resume";
+export type Screen = "title" | "mode" | "learn" | "journey" | "practice" | "gallery" | "challenge" | "setup" | "picture" | "pause" | "results" | "help"
+  | "settings" | "profile" | "trophies" | "leaderboard" | "resume";
 export type Kind =
   | { mode: "lesson"; lesson: Lesson }
   | { mode: "journey"; stage: Stage }
@@ -150,7 +150,11 @@ export function setupInfo(kind: Kind): { title: string; desc: string; ruleset: P
     case "lesson": return { title: T("Lesson: {title}", { title: T(kind.lesson.title) }), desc: T("Interactive tutorial — unranked."), ruleset: kind.lesson.ruleset, undo: true, ranked: false, duration: T("~{n} minutes", { n: 2 }) };
     case "journey": { const s = kind.stage; return { title: T("Journey stage {n}", { n: s.index }), desc: s.mastery ? T("Mastery stage.") : T("Authored progression stage."), ruleset: s.ruleset, undo: true, ranked: false, duration: T("~{n} minutes", { n: Math.round(s.par.timeSec / 60) }) }; }
     case "daily": return { title: T("Daily challenge — {date}", { date: kind.daily.date }), desc: T("One shared seed for all players today. Ranked; no undo."), ruleset: kind.daily.ruleset, undo: false, ranked: true, rankedLabel: platform.signedIn() ? T("Yes — platform board (read-only)") : T("Yes — submitted for validation"), duration: T("~{n} minutes", { n: 5 }) };
-    case "practice": return { title: T("Practice — {level}", { level: T(kind.preset.label) }), desc: T("Restart and undo freely; no effect on ratings."), ruleset: kind.preset.ruleset, undo: true, ranked: false, duration: T("At your own pace") };
+    case "practice": {
+      const pr = kind.preset;
+      const level = pr.meta ? T("Gallery picture {num}", { num: pr.meta.num }) + ", " + T("{n} pieces", { n: (pr.ruleset.cols ?? 0) * (pr.ruleset.rows ?? 0) }) : T(pr.label, { n: (pr.ruleset.cols ?? 0) * (pr.ruleset.rows ?? 0) });
+      return { title: T("Practice — {level}", { level }), desc: pr.ruleset.mystery ? T("The picture is covered: it appears as tiles land.") : T("Restart and undo freely; no effect on ratings."), ruleset: pr.ruleset, undo: true, ranked: false, duration: T("At your own pace") };
+    }
     case "challenge": return { title: T("Challenge: {name}", { name: T(kind.challenge.label) }), desc: T(kind.challenge.desc), ruleset: kind.challenge.ruleset, undo: false, ranked: false, duration: T("~{n} minutes", { n: 4 }) };
   }
 }
@@ -167,7 +171,7 @@ export function startPending(): void {
     case "lesson": startRound("lesson", kind.lesson.seed, kind.lesson.ruleset as Ruleset, { lesson: kind.lesson }); break;
     case "journey": startRound("journey", kind.stage.seed, kind.stage.ruleset, { stageIndex: kind.stage.index }); break;
     case "daily": startRound("daily", kind.daily.seed, kind.daily.ruleset, { daily: kind.daily }); break;
-    case "practice": startRound("practice", (Math.random() * 0xffffffff) >>> 0, kind.preset.ruleset as Ruleset); break;
+    case "practice": startRound("practice", kind.preset.seed ?? (Math.random() * 0xffffffff) >>> 0, kind.preset.ruleset as Ruleset); break;
     case "challenge": startRound("challenge", kind.challenge.seed, kind.challenge.ruleset as Ruleset); break;
   }
 }
@@ -189,7 +193,7 @@ function startRound(mode: string, seed: number, ruleset: Ruleset, extra: { lesso
   timeLeftSec = rs.timeLimitSec || null;
   lastTickSec = -1;
   app.cursor = -1;
-  render.buildPuzzle(state, paletteTheme());
+  render.buildPuzzle(state, paletteTheme(), !options.cvdPalette);
   syncMirror();
   audio.startAmbience();
   audio.playEvent("roundstart");
@@ -258,7 +262,7 @@ export function cmd(c: Command): boolean {
     audio.playEvent("invalid");
     announce(invalidReason(c), true);
   } else if (changed) {
-    audio.playEvent(c.type === "place" ? "snap" : c.type === "rotate" ? "rotate" : c.type);
+    audio.playEvent(c.type === "place" ? "snap" : c.type === "rotate" ? "rotate" : c.type === "mark" ? "hint" : c.type);
     if (c.type === "place") {
       const placed = state.pieces.filter((p) => p.placed).length;
       announce(T("Piece placed. {n} of {total}.", { n: placed, total: state.pieces.length }));
@@ -277,24 +281,25 @@ export function invalidReason(c: Command): string {
       PIECE_PLACED: N("That piece is already placed."),
       CELL_OCCUPIED: N("That cell is occupied."),
       CELL_OUT_OF_BOUNDS: N("That cell is off the board."),
+      COVERED_OR_WRONG_CELL: N("Use the matching tile on a revealed cell."),
       WRONG_ROTATION: N("The piece must be upright first — rotate it with R."),
       GAME_OVER: N("The round is over."),
     } as Record<string, string>)[code ?? ""];
     return why ? T(why) : T("That placement is not legal.");
   }
   if (c.type === "undo") return T("Nothing to undo (or undo is disabled in this ranked mode).");
-  if (c.type === "hint") return T("No hint available right now.");
+  if (c.type === "mark") return T("No hint available right now.");
   return T("That action is not available.");
 }
 /** The legal targets of the selected piece glow; the 3D view follows the snapshot. */
 export function syncMirror(): void {
   if (!state) return;
-  const candidates = state.selected != null ? Rules.legalTargetsFor(state, state.selected) : [];
+  const candidates = state.markedCell != null ? [state.markedCell] : (state.selected != null ? Rules.legalTargetsFor(state, state.selected) : []);
   render.sync(state);
   render.showLegalTargets(candidates);
   render.setCursor(app.cursor);
 }
-export function candidates(): number[] { return state && state.selected != null ? Rules.legalTargetsFor(state, state.selected) : []; }
+export function candidates(): number[] { return state?.markedCell != null ? [state.markedCell] : (state && state.selected != null ? Rules.legalTargetsFor(state, state.selected) : []); }
 export function canUndo(): boolean { return !!state && state.status === "active" && !paused && state.history.length > 0 && state.mode !== "daily" && state.mode !== "challenge"; }
 
 function checkTerminal(): void {
@@ -342,6 +347,12 @@ function applyProgression(): Text | null {
   unlock("first_completion");
   const today = platform.utcToday();
   if (!p.daysPlayed.includes(today)) { p.daysPlayed.push(today); p.daysPlayed.sort(); }
+  const daily = round!.daily;
+  if (daily && state!.ruleset.dailyPicture && !p.dailyTrophies.includes(daily.date)) {
+    p.dailyTrophies.push(daily.date);
+    p.dailyTrophies.sort().reverse();
+    notes = () => T("Daily picture added to your trophies.");
+  }
   if (p.daysPlayed.length >= 3) unlock("streak_3");
   if (round!.mode === "journey") {
     if (round!.stageIndex === p.journeyCompleted + 1) {
@@ -397,7 +408,7 @@ function checkLesson(c: Command, prev: State): void {
     (step.await === "select" && c.type === "select" && state.selected !== null) ||
     (step.await === "place" && c.type === "place" && state.invalidActions === prev.invalidActions) ||
     (step.await === "rotate" && c.type === "rotate") ||
-    (step.await === "hint" && c.type === "hint") ||
+    (step.await === "hint" && c.type === "mark" && state.invalidActions === prev.invalidActions) ||
     (step.await === "complete" && state.status === "complete");
   if (done && step.await !== "complete") {
     round.lessonStep++;
@@ -416,7 +427,7 @@ export function retry(): void {
   if (stageIndex) extra.stageIndex = stageIndex;
   if (daily) extra.daily = daily;
   // from the content's ruleset: timing assistance doubles its limit once, not again on every retry
-  startRound(mode, mode === "practice" ? (Math.random() * 0xffffffff) >>> 0 : seed, round.base ?? ruleset, extra);
+  startRound(mode, mode === "practice" && !ruleset.fixedPicture ? (Math.random() * 0xffffffff) >>> 0 : seed, round.base ?? ruleset, extra);
 }
 
 // ------------------------------------------------------------------ session persistence / resume
@@ -460,7 +471,7 @@ export function resumeSaved(): void {
   timeLeftSec = state.ruleset.timeLimitSec ? Math.max(0, state.ruleset.timeLimitSec - state.elapsedMs / 1000) : null;
   lastTickSec = -1;
   app.cursor = -1;
-  render.buildPuzzle(state, paletteTheme());
+  render.buildPuzzle(state, paletteTheme(), !options.cvdPalette);
   syncMirror();
   audio.startAmbience();
 }
@@ -497,7 +508,16 @@ export function rotateSelected(): void {
   if (canPlay() && state && state.selected != null) cmd({ type: "rotate", piece: state.selected, rotations: 1 });
   else announce(T("Select a piece first."), true);
 }
-export function hint(): void { if (canPlay()) cmd({ type: "hint" }); }
+export function hint(): void {
+  if (!state || !canPlay()) return;
+  const piece = Rules.markablePiece(state);
+  if (piece === null) { announce(invalidReason({ type: "mark" }), true); return; }
+  if (cmd({ type: "mark", piece }) && state.markedCell != null) {
+    app.cursor = state.markedCell;
+    render.setCursor(app.cursor);
+    announceCursor();
+  }
+}
 export function undo(): void { if (canPlay()) cmd({ type: "undo" }); }
 function openPieces(): number[] { return state ? state.tray.filter((id) => !Rules.pieceById(state!, id)!.placed) : []; }
 
@@ -533,7 +553,7 @@ onAction((e) => {
   const moveCursor = (d: number): void => { app.cursor = app.cursor < 0 ? 0 : (app.cursor + d + n) % n; render.setCursor(app.cursor); announceCursor(); };
   switch (e.action) {
     case "rotate": if (state.selected != null) cmd({ type: "rotate", piece: state.selected, rotations: 1 }); break;
-    case "hint": cmd({ type: "hint" }); break;
+    case "hint": hint(); break;
     case "undo": cmd({ type: "undo" }); break;
     case "camera": render.resetCamera(); break;
     case "left": moveCursor(-1); break;
@@ -632,11 +652,11 @@ function applyLook(): void {
 let paletteKey = "";
 /** Settings › colour-vision-safe palette rebuilds the tiles in the default palette (as a new round did). */
 function applyPalette(): void {
-  const k = paletteTheme();
+  const k = `${paletteTheme()}:${options.cvdPalette}`;
   if (k === paletteKey) return;
   const had = paletteKey !== "";
   paletteKey = k;
-  if (had && state) { render.buildPuzzle(state, k); syncMirror(); }
+  if (had && state) { render.buildPuzzle(state, paletteTheme(), !options.cvdPalette); syncMirror(); }
 }
 
 onStart(() => {
@@ -663,7 +683,7 @@ onQuit(() => { saveSession(); platform.flush(); });
 
 // The round clock (app.js _loop): elapsed time in quarter seconds, the time limit with its last-ten-seconds tick.
 onFixedUpdate((dt) => {
-  if (!state || state.status !== "active" || paused || app.screen) return;
+  if (!state || state.status !== "active" || paused || (app.screen && app.screen !== "picture")) return;
   clockMs += dt * 1000;
   if (Math.floor(clockMs / 250) !== Math.floor(state.elapsedMs / 250)) state = Rules.applyCommand(state, { type: "elapsed", ms: Math.floor(clockMs) });
   if (round && round.ruleset.timeLimitSec) {

@@ -1,0 +1,23 @@
+# Desktop: the Practice piece-count ladder offers 24, 48 and 64 pieces; the 64-piece round starts on the full 8x8 board.
+# viewport 1280x720@1
+until 300 =Play
+frames 150
+click =Play
+until 60 Choose a mode
+frames 10
+click =Practice
+until 60 Relaxed play
+frames 10
+expect 24 pieces
+expect 48 pieces
+expect 64 pieces
+save ladder-menu
+click 64 pieces
+until 60 Expected duration
+frames 10
+expect 8×8
+click =Start
+until 120 Tray pieces
+frames 120
+expect 0/64 placed
+save ladder-64

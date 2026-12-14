@@ -32,15 +32,15 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // rails become drawers below the top bar), portrait phone (≤ 700 px wide: the
 // bottom tray) and landscape phone (≤ 500 px tall: a narrow right rail, no
 // left rail). Left-handed swaps the rails' sides.
-import { frame } from "starhermit:engine";
+import { files, frame } from "starhermit:engine";
+import { createImageBitmap, OffscreenCanvas } from "starhermit:canvas";
 import { requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { Content, Rules, type Ruleset } from "./game.ts";
+import { Content, Rules, type Photo, type PracticePreset, type Ruleset } from "./game.ts";
 import { N, plain, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
-import { GLYPHS } from "./render.ts";
 import {
   ACHIEVEMENTS, app, canUndo, candidates, closeScreen, confirmSetup, copyInvite, discardSaved, firstKey, fresh, keysFor,
   modeLabel, nextJourney, nextRecommended, objectiveText, openScreen, options, paletteTheme, pause, placeSelected, quitRound, resume,
@@ -152,14 +152,14 @@ function drawScreensImmediate(): void {
 }
 
 const BUILDERS: Record<Screen, (w: number, L: Layout) => void> = {
-  title: titleScreen, mode: modeScreen, learn: learnScreen, journey: journeyScreen, practice: practiceScreen, challenge: challengeScreen,
-  setup: setupScreen, pause: pauseScreen, results: resultsScreen, help: helpScreen, settings: settingsScreen, profile: profileScreen,
-  leaderboard: leaderboardScreen, resume: resumeScreen,
+  title: titleScreen, mode: modeScreen, learn: learnScreen, journey: journeyScreen, practice: practiceScreen, gallery: galleryScreen, challenge: challengeScreen,
+  setup: setupScreen, picture: pictureScreen, pause: pauseScreen, results: resultsScreen, help: helpScreen, settings: settingsScreen, profile: profileScreen,
+  trophies: trophiesScreen, leaderboard: leaderboardScreen, resume: resumeScreen,
 };
 const LABELS: Record<Screen, string> = {
-  title: N("Title"), mode: N("Mode select"), learn: N("Learn"), journey: N("Journey"), practice: N("Practice"), challenge: N("Challenge"),
-  setup: N("Mode setup"), pause: N("Paused"), results: N("Results"), help: N("Help"), settings: N("Settings"), profile: N("Profile"),
-  leaderboard: N("Leaderboards"), resume: N("Resume session"),
+  title: N("Title"), mode: N("Mode select"), learn: N("Learn"), journey: N("Journey"), practice: N("Practice"), gallery: N("Gallery"), challenge: N("Challenge"),
+  setup: N("Mode setup"), picture: N("Goal image"), pause: N("Paused"), results: N("Results"), help: N("Help"), settings: N("Settings"), profile: N("Profile"),
+  trophies: N("Daily trophies"), leaderboard: N("Leaderboards"), resume: N("Resume session"),
 };
 /** A screen (ui.js openScreen .screen-card): a card at most 560 px wide and 90 % tall, scrolling inside. */
 function card(s: Screen, L: Layout): void {
@@ -216,6 +216,7 @@ function modeScreen(w: number): void {
     button({ id: "btn-mode-journey", text: T("Journey"), sub: T("40 authored stages with growing mechanics. Ranked progression."), cls: "menu-btn", act: () => openScreen("journey") }, w);
     button({ id: "btn-mode-daily", text: T("Daily"), sub: T("Shared seed per UTC day. Ranked, no undo."), cls: "menu-btn", act: startDaily }, w);
     button({ id: "btn-practice", text: T("Practice"), sub: T("Your difficulty, restart and undo, never ranked."), cls: "menu-btn", act: () => openScreen("practice") }, w);
+    button({ id: "btn-gallery", text: T("Gallery"), sub: T("Thousands of numbered pictures, mystery pictures, or your own photo."), cls: "menu-btn", act: () => openScreen("gallery") }, w);
     button({ id: "btn-challenge", text: T("Challenge"), sub: T("Move limits, speed targets, altered layouts."), cls: "menu-btn", act: () => openScreen("challenge") }, w);
     button({ id: "btn-chase", text: T("Score chase"), sub: T("Global and friends score comparison."), cls: "menu-btn", act: openLeaderboard }, w);
   }, { spacing: 8, width: w });
@@ -248,11 +249,66 @@ function journeyScreen(w: number, L: Layout): void {
   }, { spacing: 8, width: w - 14 }), fresh(3) ? { scrollTo: { top: Math.max(0, (next - 3) * 62 * L.sc) } } : undefined);
   backRow(w, () => openScreen("mode"));
 }
+const GALLERY_SIZES = [24, 48, 64];
+const GALLERY_COUNT = 9999; // pictures per category
+const galleryPick = { theme: "default", num: 1, size: 24, mystery: false, photoMsg: "" };
+const gallerySize = (n: number): Partial<Ruleset> => n === 24 ? { cols: 6, rows: 4 } : n === 48 ? { cols: 8, rows: 6, needRotation: true } : { cols: 8, rows: 8, needRotation: true };
+/** The Gallery: numbered pictures in categories (the picture number is its seed), an optional covered subject, or the player's own photo. */
+function galleryScreen(w: number): void {
+  const g = galleryPick;
+  heading("h2", T("Gallery"), w);
+  para(T("Pick a category and a picture number — thousands of pictures, the same number is always the same picture."), w);
+  heading("h3", T("Category"), w);
+  flow("gallery-cats", Content.THEMES.map((t) => ({ id: `btn-gallery-cat-${t.id}`, text: `${g.theme === t.id ? "✓ " : ""}${T(t.label)}`, act: () => { g.theme = t.id; } })), w);
+  heading("h3", T("Picture {n} of {total}", { n: g.num, total: GALLERY_COUNT }), w);
+  flow("gallery-num", [
+    { id: "btn-gallery-prev", text: T("Previous picture"), act: () => { g.num = g.num <= 1 ? GALLERY_COUNT : g.num - 1; } },
+    { id: "btn-gallery-next", text: T("Next picture"), act: () => { g.num = g.num >= GALLERY_COUNT ? 1 : g.num + 1; } },
+    { id: "btn-gallery-random", text: T("Random picture"), act: () => { g.num = 1 + Math.floor(Math.random() * GALLERY_COUNT); } },
+  ], w);
+  heading("h3", T("Pieces"), w);
+  flow("gallery-sizes", GALLERY_SIZES.map((n) => ({ id: `btn-gallery-size-${n}`, text: `${g.size === n ? "✓ " : ""}${T("{n} pieces", { n })}`, act: () => { g.size = n; } })), w);
+  flow("gallery-opts", [
+    { id: "btn-gallery-mystery", text: `${g.mystery ? "✓ " : ""}${T("Mystery picture")}`, act: () => { g.mystery = !g.mystery; } },
+    { id: "btn-gallery-photo", text: T("Use my photo"), act: () => { void pickPhoto(); } },
+  ], w);
+  if (g.photoMsg) para(g.photoMsg, w, "muted", "gallery-photo-msg");
+  flow("gallery-actions", [
+    { id: "btn-gallery-start", text: T("Choose"), cls: "btn-primary", act: () => confirmSetup({ mode: "practice", preset: galleryPreset() }) },
+    { id: "btn-gallery-back", text: T("Back"), cls: "btn-ghost", act: () => openScreen("mode") },
+  ], w);
+}
+function galleryPreset(photo?: Photo): PracticePreset {
+  const g = galleryPick;
+  const rs: Partial<Ruleset> = { ...gallerySize(g.size), theme: g.theme, label: photo ? `${g.size} photo` : `${g.size} #${g.num}`, fixedPicture: true };
+  if (g.mystery) rs.mystery = true;
+  if (photo) rs.photo = photo;
+  return { id: photo ? "gallery-photo" : "gallery", label: photo ? N("My photo") : N("Gallery picture {num}"), ruleset: rs, seed: photo ? ((Math.random() * 0xffffffff) >>> 0) : g.num * 7919 + 17, meta: photo ? undefined : { category: g.theme, num: g.num } };
+}
+/** Cuts a picture the player picks to the board: each cell takes its area's average colour, snapped to at most six colours. */
+async function pickPhoto(): Promise<void> {
+  const g = galleryPick;
+  try {
+    const file = await files.open({ accept: [".png", ".jpg", ".jpeg", ".webp"] });
+    if (!file) return;
+    const { cols, rows } = gallerySize(g.size) as { cols: number; rows: number };
+    const bmp = await createImageBitmap(file.bytes);
+    const cv = new OffscreenCanvas(cols, rows);
+    const cx = cv.getContext("2d");
+    // cover-crop the picture to the board's aspect, then let the canvas average each cell
+    const aspect = cols / rows, sw = Math.min(bmp.width, bmp.height * aspect), sh = sw / aspect;
+    cx.drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, cols, rows);
+    const px = cx.getImageData(0, 0, cols, rows).data;
+    const photo = Rules.photoFromPixels(px, cols * rows);
+    g.photoMsg = "";
+    confirmSetup({ mode: "practice", preset: galleryPreset(photo) });
+  } catch { g.photoMsg = T("That file could not be used as a picture."); }
+}
 function practiceScreen(w: number): void {
   heading("h2", T("Practice"), w);
   para(T("Relaxed play: restart and undo allowed, never ranked."), w);
   ui.column("practice-menu", () => {
-    for (const p of Content.PRACTICE) button({ id: `btn-practice-${p.id}`, text: T(p.label), cls: "menu-btn", act: () => confirmSetup({ mode: "practice", preset: p }) }, w);
+    for (const p of Content.PRACTICE) button({ id: `btn-practice-${p.id}`, text: T(p.label, { n: (p.ruleset.cols ?? 0) * (p.ruleset.rows ?? 0) }), sub: p.label.includes("{n}") ? rulesetLabel(p.ruleset) : undefined, cls: "menu-btn", act: () => confirmSetup({ mode: "practice", preset: p }) }, w);
   }, { spacing: 8, width: w });
   backRow(w, () => openScreen("mode"));
 }
@@ -411,6 +467,10 @@ function profileScreen(w: number): void {
   para(plain(platform.signedIn()
     ? T("Signed in as <strong>{name}</strong> — progress syncs to your account (status sits next to the clock).", { name })
     : T("Playing as <strong>{name}</strong> (local guest profile; sign-in is offered by the host shell).", { name })), w, "p", "profile-who");
+  button({ id: "btn-daily-trophies", text: T("Daily trophies"), cls: "menu-btn", act: () => {
+    trophyPage = 0;
+    openScreen("trophies", "btn-back");
+  } }, w);
   heading("h3", T("Achievements"), w);
   ui.column("achievements", () => {
     for (const a of ACHIEVEMENTS) {
@@ -420,6 +480,43 @@ function profileScreen(w: number): void {
   }, { spacing: 8, width: w });
   para(T("Total gallery time: {time}", { time: formatTime(p.totalTimeMs || 0) }), w, "p", "profile-time");
   backRow(w, showTitle);
+}
+let trophyPage = 0;
+const TROPHIES_PER_PAGE = 6;
+
+function trophiesScreen(w: number): void {
+  heading("h2", T("Daily trophies"), w);
+  const dates = platform.progress.dailyTrophies;
+  const start = trophyPage * TROPHIES_PER_PAGE;
+  if (!dates.length) para(T("Finish a Daily to keep its picture here."), w);
+  for (const date of dates.slice(start, start + TROPHIES_PER_PAGE)) {
+    const daily = Content.dailyContent(date);
+    const { cols, rows, theme } = daily.ruleset;
+    const palette = Rules.picturePalette(theme, daily.seed, daily.ruleset.dailyPicture);
+    const picture = Rules.newGame(daily.seed, daily.ruleset, "daily");
+    ui.row(`trophy-${date}`, () => {
+      ui.id(`trophy-picture-${date}`).widget(T("Daily challenge — {date}", { date }), {
+        role: "image", size: { width: 84, height: 68 },
+        draw: (r, appearance) => {
+          draw.box(r.x, r.y, r.width, r.height, "goal");
+          const inset = 5 * appearance.scale;
+          const tile = Math.min((r.width - 2 * inset) / cols, (r.height - 2 * inset) / rows);
+          const x = r.x + (r.width - tile * cols) / 2;
+          const y = r.y + (r.height - tile * rows) / 2;
+          for (const piece of picture.pieces) {
+            draw.rect(x + (piece.cell % cols) * tile, y + Math.floor(piece.cell / cols) * tile,
+              tile - appearance.scale, tile - appearance.scale, palette[piece.colorIndex]!);
+          }
+        },
+      });
+      para(date, w - 104, "p", `trophy-date-${date}`);
+    }, { width: w, align: "center", spacing: 12 });
+  }
+  const buttons: Btn[] = [];
+  if (trophyPage > 0) buttons.push({ id: "trophies-prev", text: T("Previous page"), act: () => { trophyPage--; openScreen("trophies"); } });
+  if (start + TROPHIES_PER_PAGE < dates.length) buttons.push({ id: "trophies-next", text: T("Next page"), act: () => { trophyPage++; openScreen("trophies"); } });
+  if (buttons.length) flow("trophies-pages", buttons, w);
+  backRow(w, () => openScreen("profile", "btn-daily-trophies"));
 }
 interface Board { name: string; rows: platform.BoardRow[] }
 const lb = { board: null as Board | null, state: "idle" as "idle" | "loading" | "done" | "none", token: 0 };
@@ -585,13 +682,13 @@ function rightRail(w: number, L: Layout): void {
 /** The tray mirror (ui.js mirrorBoard #piece-list): a button per piece in tray order, its colour and glyph. */
 function trayPieces(w: number): void {
   const st = state!;
-  const palette = Rules.PALETTES[paletteTheme()] ?? Rules.PALETTES.default!;
+  const palette = Rules.picturePalette(paletteTheme(), st.seed, !options.cvdPalette && st.ruleset.dailyPicture, st.ruleset.photo);
   const size = 44, gap = 6;
   const cols = Math.max(1, Math.floor((w + gap) / (size + gap)));
   ui.id("piece-list").grid(T("Pieces in tray"), () => {
     for (const id of st.tray) {
       const p = st.pieces.find((x) => x.id === id)!;
-      const glyph = GLYPHS[p.colorIndex % GLYPHS.length]!;
+      const glyph = render.pieceGlyph(st.ruleset, p);
       const stateTxt = p.placed ? T("placed") : p.rot ? T("rotated {deg} degrees", { deg: p.rot * 90 }) : T("upright");
       const sel = !p.placed && st.selected === id;
       const label = [T("Piece {n}, {glyph} tile", { n: id + 1, glyph }), stateTxt, sel ? T("selected") : ""].filter(Boolean).join(", ");
@@ -614,20 +711,23 @@ function boardCells(w: number): void {
     for (let c = 0; c < n; c++) {
       const filledBy = st.occupied[c];
       const filled = filledBy !== undefined;
+      const revealed = Rules.isCellRevealed(st, c);
       const x = c % rs.cols + 1, y = Math.floor(c / rs.cols) + 1;
       const goal = st.pieces.find((p) => p.id === c);
-      const goalGlyph = goal ? GLYPHS[goal.colorIndex % GLYPHS.length]! : "·";
+      const shown = revealed && (!rs.mystery || filled); // a mystery picture's goal shows only what has landed
+      const goalGlyph = !shown ? "?" : goal ? render.pieceGlyph(rs, goal) : "·";
       const here = filled ? st.pieces.find((p) => p.id === filledBy) ?? null : null;
       const matches = here ? here.id === c : false;
-      const text = here ? (matches ? GLYPHS[here.colorIndex % GLYPHS.length]! : GLYPHS[here.colorIndex % GLYPHS.length]! + "≠") : goalGlyph;
+      const text = here ? render.pieceGlyph(rs, here) + (matches ? "" : "≠") : goalGlyph;
       const isCand = !filled && cand.includes(c);
-      const label = [T("Cell column {x} row {y}, goal {glyph} tile", { x, y, glyph: goalGlyph }),
+      const label = [shown ? T("Cell column {x} row {y}, goal {glyph} tile", { x, y, glyph: goalGlyph })
+        : T("Covered cell column {x} row {y}", { x, y }),
         here ? T("holds piece {n}", { n: here.id + 1 }) : "", here ? (matches ? T("matches the goal") : T("does not match the goal")) : "",
         isCand ? T("legal target") : ""].filter(Boolean).join(", ");
       const cls = filled ? "cell-filled" : app.cursor === c ? "cell-cursor" : isCand ? "cell-cand" : "cell";
       const tcls = filled ? "cell-filled-text" : isCand ? "cell-cand-text" : "cell-text";
       const hit = ui.style(__l10nStyle(cls), __l10nStyle({ width: cw })).id(`cell-${c + 1}`).button(label, {
-        disabled: filled, content: () => ui.style(__l10nStyle(tcls), __l10nStyle({ text: { align: "center" } })).label(text),
+        disabled: filled || !revealed, content: () => ui.style(__l10nStyle(tcls), __l10nStyle({ text: { align: "center" } })).label(text),
       });
       if (hit && !fresh(0)) { placeSelected(c); if (pointerActivationNow()) ui.setFocus(null); }
     }
@@ -671,18 +771,81 @@ function hudLesson(L: Layout, pf: { x: number; y: number; w: number; h: number }
   ui.place("lesson-step", { anchor: "top-start", x: pf.x + 12, y: pf.y + 16 + hudH + (L.lw <= 700 ? 58 : 0) }, () =>
     ui.column("lesson-col", () => para(text, w - 26, "hud-text", "lesson-text"), { style: "hud", width: w }));
 }
-/** The always-visible goal thumbnail (index.html #goal-thumb): the wall picture may be out of frame. */
+let pictureQuarter: number | null = null;
+
+/** The goal thumbnail opens a close-up without moving pieces or the board camera. */
 function goalThumb(L: Layout, pf: { x: number; y: number; w: number; h: number }): void {
   if (!render.goalReady) return;
   const phone = L.lw <= 700;
-  const w = phone ? 72 : 96, h = phone ? 50 : 66;
-  const x = pf.x + pf.w - 12 - w, y = pf.y + (phone ? 51 : 8);
-  const sc = L.sc;
-  const wx = L.ox + x * sc, wy = L.oy + y * sc;
-  draw.box(wx, wy, w * sc, h * sc, "goal");
-  const b = 2 * sc;
-  draw.image(render.goalCanvas, wx + b, wy + b, w * sc - 2 * b, h * sc - 2 * b);
-  ui.target(T("Goal image"), { x: wx, y: wy, width: w * sc, height: h * sc }, { role: "label" });
+  const width = phone ? 72 : 96;
+  const height = phone ? 50 : 66;
+  ui.place("goal-thumb", { anchor: "top-start", x: pf.x + pf.w - 12 - width, y: pf.y + (phone ? 51 : 8) }, () => {
+    const hit = pictureTile("goal-thumb-button", T("Goal image"), width, height, null, true);
+    if (hit && !fresh(0)) {
+      pictureQuarter = null;
+      openScreen("picture", "goal-quarter-0");
+    }
+  });
+}
+
+function pictureTile(id: string, label: string, width: number, height: number, quarter: number | null, interactive: boolean): boolean {
+  const canvas = render.goalCanvas;
+  const cropWidth = canvas.width / 2, cropHeight = canvas.height / 2;
+  const crop = quarter === null ? undefined : {
+    x: (quarter % 2) * cropWidth,
+    y: Math.floor(quarter / 2) * cropHeight,
+    width: cropWidth,
+    height: cropHeight,
+  };
+  return ui.id(id).widget(label, {
+    role: interactive ? "button" : "image", size: { width, height },
+    draw: (r, appearance) => {
+      const border = 2 * appearance.scale;
+      draw.box(r.x, r.y, r.width, r.height, "goal");
+      draw.image(canvas, r.x + border, r.y + border, r.width - 2 * border, r.height - 2 * border, { source: crop });
+      if (appearance.focused || appearance.hovered) {
+        draw.strokeRoundRect(r.x, r.y, r.width, r.height, 6 * appearance.scale, "#8fd0ff", border);
+      }
+    },
+  }).activated;
+}
+
+function pictureScreen(w: number, L: Layout): void {
+  heading("h2", T("Goal image"), w);
+  const gap = 6;
+  const shape = render.goalCanvas.width / render.goalCanvas.height;
+  const fullWidth = Math.min(w, Math.max(120, L.lh - 156) * shape);
+  if (pictureQuarter === null) {
+    const tileWidth = (fullWidth - gap) / 2;
+    ui.column("goal-quarters", () => {
+      for (let row = 0; row < 2; row++) {
+        ui.row(`goal-quarters-${row}`, () => {
+          for (let col = 0; col < 2; col++) {
+            const quarter = row * 2 + col;
+            if (pictureTile(`goal-quarter-${quarter}`, `${T("Goal image")} ${quarter + 1}`, tileWidth, tileWidth / shape, quarter, true) && !fresh(0)) {
+              pictureQuarter = quarter;
+              app.focusNext = "btn-goal-back";
+            }
+          }
+        }, { spacing: gap, align: "center" });
+      }
+    }, { spacing: gap, width: w, align: "center" });
+  } else {
+    ui.row("goal-close-up-row", () => {
+      pictureTile("goal-close-up", `${T("Goal image")} ${pictureQuarter! + 1}`, fullWidth, fullWidth / shape, pictureQuarter, false);
+    }, { width: w, justify: "center", align: "center" });
+  }
+  const actions: Btn[] = [];
+  if (pictureQuarter !== null) actions.push({ id: "btn-goal-back", text: T("Back"), act: () => {
+    const quarter = pictureQuarter;
+    pictureQuarter = null;
+    app.focusNext = `goal-quarter-${quarter}`;
+  } });
+  actions.push({ id: "btn-goal-close", text: T("Close"), act: () => {
+    closeScreen();
+    app.focusNext = "goal-thumb-button";
+  } });
+  flow("goal-actions", actions, w);
 }
 /** The portrait phone's bottom tray (index.html nav.bottom-tray). */
 function bottomTray(L: Layout, h: number): void {

@@ -1,0 +1,27 @@
+# Desktop: the Gallery offers numbered pictures, sizes and a mystery picture; a mystery round hides its goal.
+# viewport 1280x720@1
+until 300 =Play
+frames 150
+click =Play
+until 60 Choose a mode
+frames 10
+click =Gallery
+until 60 Picture 1 of 9999
+frames 10
+click Next picture
+until 60 Picture 2 of 9999
+click Mystery picture
+frames 10
+click 24 pieces
+frames 10
+save gallery-menu
+click =Choose
+until 60 Expected duration
+frames 10
+expect 6×4
+click =Start
+until 120 Tray pieces
+frames 120
+expect 0/24 placed
+expect Covered
+save gallery-mystery

@@ -53,7 +53,35 @@ export function normalizeRuleset(rs) {
     label: typeof rs.label === 'string' ? rs.label : `${cols}x${rows}`
   };
   if (cols * rows > 64) throw err('BAD_RULESET', 'too many cells');
+  if (rs.orderedReveal === true) out.orderedReveal = true;
+  if (rs.dailyPicture === true) out.dailyPicture = true;
+  if (rs.mystery === true) out.mystery = true; // the goal picture starts covered; tiles uncover it as they land
+  if (rs.fixedPicture === true) out.fixedPicture = true; // a retry keeps the seed (Gallery pictures are numbered)
+  if (rs.photo != null) out.photo = normalizePhoto(rs.photo, cols * rows);
   return out;
+}
+// A player's own picture, cut to the board: up to six cell colours (one per tile glyph) and a colour index per cell.
+function normalizePhoto(ph, n) {
+  const palette = ph && Array.isArray(ph.palette) ? ph.palette : null;
+  const cells = ph && Array.isArray(ph.cells) ? ph.cells : null;
+  if (!palette || !cells || palette.length < 1 || palette.length > 6 || cells.length !== n
+      || !palette.every(c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))
+      || !cells.every(i => Number.isInteger(i) && i >= 0 && i < palette.length)) throw err('BAD_RULESET', 'bad photo');
+  return { palette: palette.map(c => c.toLowerCase()), cells: cells.slice() };
+}
+// Snaps a canvas's RGBA cell colours (one pixel per cell) to a six-colour palette (a few rounds of k-means).
+export function photoFromPixels(rgba, n) {
+  const px = Array.from({ length: n }, (_, i) => [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]]);
+  const k = Math.min(6, n);
+  let cen = Array.from({ length: k }, (_, j) => px[Math.floor((j + 0.5) * n / k)].slice());
+  const near = (p) => { let b = 0, bd = Infinity; cen.forEach((c, j) => { const d = (p[0]-c[0])**2 + (p[1]-c[1])**2 + (p[2]-c[2])**2; if (d < bd) { bd = d; b = j; } }); return b; };
+  for (let it = 0; it < 8; it++) {
+    const sum = cen.map(() => [0, 0, 0, 0]);
+    for (const p of px) { const j = near(p); sum[j][0] += p[0]; sum[j][1] += p[1]; sum[j][2] += p[2]; sum[j][3]++; }
+    cen = cen.map((c, j) => sum[j][3] ? [sum[j][0] / sum[j][3], sum[j][1] / sum[j][3], sum[j][2] / sum[j][3]] : c);
+  }
+  const hex = (c) => '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  return normalizePhoto({ palette: cen.map(hex), cells: px.map(near) }, n);
 }
 function int(v, lo, hi) {
   const n = Math.floor(Number(v));
@@ -71,10 +99,45 @@ export const PALETTES = Object.freeze({
   plum:    ['#d04fa8', '#ffdff0', '#8a4fd0', '#cfa9ff', '#ffd166', '#3b2b47']
 });
 
+export function picturePalette(theme, seed, dailyPicture = false, photo = null) {
+  if (photo) return photo.palette;
+  const base = PALETTES[theme] || PALETTES.default;
+  if (!dailyPicture) return base;
+  const glaze = makeRng((seed ^ 0x72fc309b) >>> 0);
+  return base.map(color => {
+    const channels = [1, 3, 5].map(start => {
+      const channel = parseInt(color.slice(start, start + 2), 16);
+      return Math.min(255, Math.max(0, channel + Math.floor(glaze() * 35) - 17)).toString(16).padStart(2, '0');
+    });
+    return '#' + channels.join('');
+  });
+}
+
 export function cellPaletteIndex(seed, cols, rows, x, y, paletteSize) {
   const mx = Math.min(x, cols - 1 - x); // horizontal mirror for authored look
   const h = fnv1a(`img:${seed}:${mx}:${y}`);
   return parseInt(h.slice(0, 4), 16) % paletteSize;
+}
+
+// A lighthouse, a mountain pass and an evening sail. The seed varies the
+// ceramic glazes inside each part of the picture while keeping its outline.
+const DAILY_MOTIFS = [
+  ['00010', '22000', '02220', '03330', '45554'],
+  ['01210', '02320', '23232', '34543', '45554'],
+  ['00010', '00200', '02220', '33333', '45454'],
+];
+const DAILY_GLAZES = [[1, 0], [3], [2], [4], [5, 0], [0, 5]];
+
+function dailyPictureColors(seed, cols, rows) {
+  const rng = makeRng((seed ^ 0xbfa165c3) >>> 0);
+  const motif = DAILY_MOTIFS[seed % DAILY_MOTIFS.length];
+  const flip = rng() < 0.5;
+  return Array.from({length: cols * rows}, (_, cell) => {
+    const x = Math.round((cell % cols) * 4 / (cols - 1));
+    const y = Math.round(Math.floor(cell / cols) * 4 / (rows - 1));
+    const glazes = DAILY_GLAZES[Number(motif[y][flip ? 4 - x : x])];
+    return glazes[Math.floor(rng() * glazes.length)];
+  });
 }
 
 // Pieces are generated from the solved board and shuffled into a tray order.
@@ -84,10 +147,11 @@ export function genPuzzle(seed, ruleset) {
   const n = rs.cols * rs.rows;
   const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
   const palette = PALETTES[rs.theme] || PALETTES.default;
+  const picture = rs.photo ? rs.photo.cells : rs.dailyPicture ? dailyPictureColors(seed, rs.cols, rs.rows) : null;
   const pieces = [];
   for (let i = 0; i < n; i++) {
     const x = i % rs.cols, y = Math.floor(i / rs.cols);
-    const pi = cellPaletteIndex(seed, rs.cols, rs.rows, x, y, palette.length);
+    const pi = picture?.[i] ?? cellPaletteIndex(seed, rs.cols, rs.rows, x, y, palette.length);
     // correct rotation is always 0; pieces start scrambled when needRotation
     const startRot = rs.needRotation ? Math.floor(rng() * 4) : 0;
     pieces.push({ id: i, cell: i, x, y, colorIndex: pi, startRot });
@@ -171,6 +235,15 @@ export function isComplete(state) {
 export function pieceById(state, id) {
   return state.pieces.find(p => p.id === id) || null;
 }
+export function isCellRevealed(state, cell) {
+  const { cols, rows, orderedReveal } = state.ruleset;
+  if (!orderedReveal || cell === 0 || state.occupied[cell] !== undefined) return true;
+  const x = cell % cols, y = Math.floor(cell / cols);
+  return (x > 0 && state.occupied[cell - 1] !== undefined)
+    || (x + 1 < cols && state.occupied[cell + 1] !== undefined)
+    || (y > 0 && state.occupied[cell - cols] !== undefined)
+    || (y + 1 < rows && state.occupied[cell + cols] !== undefined);
+}
 export function canPlace(state, pieceId, cell) {
   if (state.status !== 'active') return INVALID.GAME_OVER;
   const p = pieceById(state, pieceId);
@@ -179,6 +252,7 @@ export function canPlace(state, pieceId, cell) {
   const n = state.ruleset.cols * state.ruleset.rows;
   if (!Number.isInteger(cell) || cell < 0 || cell >= n) return INVALID.CELL_OUT_OF_BOUNDS;
   if (state.occupied[cell] !== undefined) return INVALID.CELL_OCCUPIED;
+  if (state.ruleset.orderedReveal && (p.cell !== cell || !isCellRevealed(state, cell))) return 'COVERED_OR_WRONG_CELL';
   if (state.ruleset.needRotation && p.rot !== 0) return INVALID.WRONG_ROTATION;
   return null; // legal
 }
@@ -193,13 +267,21 @@ export function hintFor(state) {
   if (state.status !== 'active') return null;
   for (const id of state.tray) {
     const p = pieceById(state, id);
-    if (!p || p.placed) continue;
+    if (!p || p.placed || !isCellRevealed(state, p.cell)) continue;
     if (state.ruleset.needRotation && p.rot !== 0) {
       return { type: 'rotate', piece: id, rotations: (4 - p.rot) % 4 };
     }
     if (canPlace(state, id, p.cell) === null) return { type: 'place', piece: id, cell: p.cell };
   }
   return null;
+}
+export function markablePiece(state) {
+  const isMarkable = (id) => {
+    const piece = pieceById(state, id);
+    return piece && !piece.placed && state.occupied[piece.cell] === undefined && isCellRevealed(state, piece.cell);
+  };
+  if (state.status !== 'active') return null;
+  return isMarkable(state.selected) ? state.selected : (state.tray.find(isMarkable) ?? null);
 }
 export function legalActions(state) {
   const out = [];
@@ -212,7 +294,8 @@ export function legalActions(state) {
     }
   }
   if (state.history.length > 0) out.push({ type: 'undo' });
-  if (hintFor(state)) out.push({ type: 'hint' });
+  const marked = markablePiece(state);
+  if (marked !== null) out.push({ type: 'mark', piece: marked });
   return Object.freeze(out);
 }
 
@@ -270,6 +353,7 @@ export function applyCommand(prev, cmd, opts = {}) {
       s.occupied[cmd.cell] = p.id;
       s.moves += 1;
       s.selected = null;
+      delete s.markedCell;
       s.commandLog.push(stripCmd(cmd));
       checkTerminal(s);
       return s;
@@ -290,9 +374,20 @@ export function applyCommand(prev, cmd, opts = {}) {
       if (s.status !== 'active') return invalid(INVALID.GAME_OVER);
       if (!p) return invalid(INVALID.NO_SUCH_PIECE);
       if (p.placed) return invalid(INVALID.PIECE_PLACED);
+      if (s.selected !== cmd.piece) delete s.markedCell;
       s.selected = cmd.piece;
       return s;
     }
+    case 'mark': {
+      const piece = pieceById(s, cmd.piece);
+      if (s.status !== 'active' || !piece || piece.placed || s.occupied[piece.cell] !== undefined || !isCellRevealed(s, piece.cell)) return invalid(INVALID.NO_HINT_AVAILABLE);
+      s.hintsUsed += 1;
+      s.selected = piece.id;
+      s.markedCell = piece.cell;
+      s.commandLog.push(stripCmd(cmd));
+      return s;
+    }
+    // Keep the original action for existing saved replays.
     case 'hint': {
       if (s.status !== 'active') return invalid(INVALID.GAME_OVER);
       const h = hintFor(s);
@@ -324,6 +419,7 @@ export function applyCommand(prev, cmd, opts = {}) {
       s.terminalReason = snap.terminalReason;
       s.undosUsed += 1;
       s.selected = null;
+      delete s.markedCell;
       s.commandLog.push(stripCmd(cmd));
       return s;
     }

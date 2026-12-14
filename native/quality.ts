@@ -72,7 +72,7 @@ export function lookFor(s: LevelSettings = levelSettings()): Look {
     bloom: s.bloom ? s.bloom.resolution : null,
     grade: s.grade,
     antialias: s.antialias,
-    budget: { ...b, tile: Math.min(b.tile, s.maxTextureSize), texture: Math.min(b.texture, s.maxTextureSize),
+    budget: { ...b, tile: Math.min(b.tile, s.maxTextureSize), texture: ([1024, 512, 256].find((size) => size <= b.texture && size * 2 <= s.maxTextureSize) ?? 0),
       dust: Math.min(DUST_MAX, Math.round(b.dust * k)) },
   };
 }

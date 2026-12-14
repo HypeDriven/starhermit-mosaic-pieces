@@ -121,7 +121,9 @@ frames 10
 key KeyH 1
 frames 20
 until 60 You can undo a placement
-expect 1/6 placed
+expect 0/6 placed
+click Cell column 1 row 2,
+until 90 1/6 placed
 key KeyU 1
 frames 20
 expect 0/6 placed

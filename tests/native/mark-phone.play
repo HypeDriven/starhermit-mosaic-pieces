@@ -1,0 +1,27 @@
+# viewport 390x844
+until 300 =Play
+frames 25
+touch =Play
+until 90 Choose a mode
+frames 10
+touch =Challenge
+until 90 =Ordered Reveal
+frames 10
+touch =Ordered Reveal
+until 90 Expected duration
+frames 10
+touch =Start
+until 120 0/9 placed
+frames 30
+touch =Hint
+frames 8
+touch =Toggle objective panel
+until 90 Score 0 · Moves 0 · Hints 1
+expect 0/9 placed
+save marked-home
+touch =Toggle actions panel
+until 90 Board cells
+frames 8
+touch Cell column 1 row 1,
+until 90 1/9 placed
+save placed-by-player

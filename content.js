@@ -94,7 +94,11 @@ export const JOURNEY = Object.freeze(J);
 export const PRACTICE = Object.freeze([
   { id: 'relaxed', label: N('Relaxed (3x3)'), ruleset: { cols: 3, rows: 3, theme: 'default', label: '3x3' } },
   { id: 'standard', label: N('Standard (4x4, rotation)'), ruleset: { cols: 4, rows: 4, needRotation: true, theme: 'ocean', label: '4x4 rotate' } },
-  { id: 'expert', label: N('Expert (6x6, rotation)'), ruleset: { cols: 6, rows: 6, needRotation: true, theme: 'plum', label: '6x6 rotate' } }
+  { id: 'expert', label: N('Expert (6x6, rotation)'), ruleset: { cols: 6, rows: 6, needRotation: true, theme: 'plum', label: '6x6 rotate' } },
+  // Piece-count ladder: difficulty is the tile count. "{n}" is filled with cols*rows where shown (T(label, {n})).
+  { id: 'ladder-24', label: N('{n} pieces'), ruleset: { cols: 6, rows: 4, theme: 'forest', label: '6x4' } },
+  { id: 'ladder-48', label: N('{n} pieces'), ruleset: { cols: 8, rows: 6, needRotation: true, theme: 'sunset', label: '8x6 rotate' } },
+  { id: 'ladder-64', label: N('{n} pieces'), ruleset: { cols: 8, rows: 8, needRotation: true, theme: 'default', label: '8x8 rotate' } }
 ]);
 
 // ---- Challenge mode: constrained goals ----
@@ -104,18 +108,23 @@ export const CHALLENGES = Object.freeze([
   { id: 'ch-speed', label: N('Gallery Sprint'), desc: N('Finish a 4x4 rotation puzzle in 3 minutes.'),
     seed: 515151, ruleset: { cols: 4, rows: 4, needRotation: true, timeLimitSec: 180, theme: 'ocean', label: '4x4 speed' } },
   { id: 'ch-wide', label: N('Panorama'), desc: N('A wide 8x4 altered layout.'),
-    seed: 616161, ruleset: { cols: 8, rows: 4, needRotation: true, theme: 'forest', label: '8x4 rotate' } }
+    seed: 616161, ruleset: { cols: 8, rows: 4, needRotation: true, theme: 'forest', label: '8x4 rotate' } },
+  { id: 'ch-reveal', label: N('Ordered Reveal'), desc: N('Start in the top-left corner. Each correctly placed tile uncovers its neighbors.'),
+    seed: 434343, ruleset: { cols: 3, rows: 3, orderedReveal: true, theme: 'plum', label: '3x3 reveal' } }
 ]);
 
 // ---- Daily mode: one shared seed + ruleset per UTC day ----
+const FIRST_PICTURE_DAY = '2026-12-03';
+
 export function dailyContent(dateStr = utcDateStr()) {
   const seed = dailySeed(dateStr);
   const variant = seed % 3;
-  const ruleset = normalizeRuleset(variant === 0
+  const base = variant === 0
     ? { cols: 4, rows: 4, needRotation: true, theme: 'default', label: 'Daily 4x4' }
     : variant === 1
       ? { cols: 5, rows: 4, needRotation: true, theme: 'sunset', label: 'Daily 5x4' }
-      : { cols: 5, rows: 5, theme: 'ocean', label: 'Daily 5x5' });
+      : { cols: 5, rows: 5, theme: 'ocean', label: 'Daily 5x5' };
+  const ruleset = normalizeRuleset({ ...base, dailyPicture: dateStr >= FIRST_PICTURE_DAY });
   return Object.freeze({ id: 'daily-' + dateStr, date: dateStr, seed, ruleset, version: CONTENT_VERSION });
 }
 

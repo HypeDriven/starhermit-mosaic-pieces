@@ -66,10 +66,8 @@ until 120 Tray pieces
 frames 120
 save menu-play-forest-lefty
 key KeyH 1
-frames 10
-key KeyH 1
 frames 30
-expect 1/16 placed
+expect 0/16 placed
 click Help and rules
 until 60 How to play
 frames 10

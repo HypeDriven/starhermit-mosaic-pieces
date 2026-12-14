@@ -32,8 +32,14 @@ test('equal scores break on fewer invalid actions, then the faster time', () => 
   assert.equal(mergeProgress(b, c).best.chase.elapsedMs, 9000);
 });
 
+test('daily trophies from two devices are retained exactly once', () => {
+  const first = { dailyTrophies: ['2026-12-03', '2026-12-04'] };
+  const second = { dailyTrophies: ['2026-12-03', '2026-12-05', 'invalid'] };
+  assert.deepEqual(mergeSaves(first, second).dailyTrophies, ['2026-12-05', '2026-12-04', '2026-12-03']);
+});
+
 test('normalize fills defaults and drops junk; mergeSaves is normalized and idempotent', () => {
-  assert.deepEqual(normalize(null), { journeyCompleted: 0, achievements: [], daysPlayed: [], totalTimeMs: 0, displayName: 'Guest', best: {} });
+  assert.deepEqual(normalize(null), { journeyCompleted: 0, achievements: [], daysPlayed: [], totalTimeMs: 0, displayName: 'Guest', best: {}, dailyTrophies: [] });
   const n = normalize({ journeyCompleted: 99, achievements: ['a', 3, 'a'], daysPlayed: 'x', totalTimeMs: -4, best: { daily: { score: 'x' }, chase: { score: 5 }, other: { score: 1 } } });
   assert.equal(n.journeyCompleted, 40);
   assert.deepEqual(n.achievements, ['a']);

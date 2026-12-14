@@ -34,12 +34,15 @@ import {
 } from "starhermit:scene";
 import { OffscreenCanvas } from "starhermit:canvas";
 import { frame } from "starhermit:engine";
-import { Rules, type State, type Ruleset } from "./game.ts";
+import { Rules, type Piece, type State, type Ruleset } from "./game.ts";
 import { DUST_MAX, type Look } from "./quality.ts";
 
 export const FRAMING = { fov: 35, distance: 26, pitch: 0.62, trayGap: 2.2 };
 export const CELL = 1.7; // world units per board cell
 export const GLYPHS = ["▲", "◆", "●", "■", "★", "✚"]; // shape reinforces color (CVD-safe)
+export function pieceGlyph(rules: Ruleset, piece: Piece): string {
+  return rules.orderedReveal ? String(piece.id + 1) : GLYPHS[piece.colorIndex % GLYPHS.length]!;
+}
 const PI = Math.PI;
 const TILE = CELL * 0.88, TILE_BEVEL = 0.05;
 const RING_COLOR = new Color(0x7dff9a);
@@ -142,7 +145,7 @@ function softDotTexture(): Texture {
 export const goalCanvas = new OffscreenCanvas(512, 348);
 const goalTex = new CanvasTexture(goalCanvas);
 goalTex.colorSpace = SRGBColorSpace;
-function paintGoal(state: State, palette: string[]): void {
+function paintGoal(state: State): void {
   const rs = state.ruleset;
   const x = goalCanvas.getContext("2d");
   const cw = goalCanvas.width, ch = goalCanvas.height;
@@ -155,11 +158,13 @@ function paintGoal(state: State, palette: string[]): void {
   x.textAlign = "center"; x.textBaseline = "middle";
   for (const p of state.pieces) {
     const cx = ox + (p.id % rs.cols) * size, cy = oy + Math.floor(p.id / rs.cols) * size;
-    x.fillStyle = palette[p.colorIndex % palette.length]!;
+    const revealed = rs.mystery ? state.occupied[p.id] !== undefined : Rules.isCellRevealed(state, p.id);
+    x.fillStyle = revealed ? pieces.get(p.id)!.color : "#262a35";
     x.fillRect(cx + 1, cy + 1, size - 2, size - 2);
+    if (!revealed) continue;
     x.fillStyle = "rgba(20,20,28,0.72)";
     x.font = __l10nCanvasFont(`bold ${Math.round(size * 0.5)}px system-ui, sans-serif`);
-    x.fillText(GLYPHS[p.colorIndex % GLYPHS.length]!, cx + size / 2, cy + size / 2 + size * 0.03);
+    x.fillText(pieceGlyph(rs, p), cx + size / 2, cy + size / 2 + size * 0.03);
   }
   goalTex.needsUpdate = true;
 }
@@ -371,7 +376,7 @@ function rebuildPieceMaterials(): void {
 let pieceGeo: BufferGeometry | null = null;
 let cellGeo: BufferGeometry | null = null;
 /** Builds the scene for a new puzzle (render.js buildPuzzle); `paletteTheme` picks the tile colours. */
-export function buildPuzzle(state: State, paletteTheme: string): void {
+export function buildPuzzle(state: State, paletteTheme: string, useDailyGlaze: boolean): void {
   const shared = new Set<unknown>([pieceGeo, cellGeo, markerGeo]);
   for (const v of pieces.values()) dispose(v.mesh, shared);
   for (const m of [...puzzleMeshes, ...ghostMeshes, ...markerMeshes]) dispose(m, shared);
@@ -379,7 +384,7 @@ export function buildPuzzle(state: State, paletteTheme: string): void {
   const rs = state.ruleset;
   ruleset = rs;
   boardDepth = rs.rows * CELL;
-  const palette = Rules.PALETTES[paletteTheme] ?? Rules.PALETTES.default!;
+  const palette = Rules.picturePalette(paletteTheme, state.seed, useDailyGlaze && rs.dailyPicture, rs.photo);
 
   // board slab
   slabMat = new MeshStandardMaterial({ color: 0x2e3340, roughness: 0.6, metalness: 0.15 });
@@ -398,6 +403,7 @@ export function buildPuzzle(state: State, paletteTheme: string): void {
     const ghost = new Mesh(cellGeo, new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: ghostOpacity(), depthWrite: false }));
     ghost.position.copy(cellPos(rs, c));
     ghost.position.y = 0.01;
+    ghost.visible = Rules.isCellRevealed(state, c);
     scene.add(ghost);
     ghostMeshes.push(ghost);
   }
@@ -422,7 +428,7 @@ export function buildPuzzle(state: State, paletteTheme: string): void {
   placedSet = new Set(state.pieces.filter((p) => p.placed).map((p) => p.id));
   for (const p of state.pieces) {
     const color = palette[p.colorIndex % palette.length]!;
-    const glyph = GLYPHS[p.colorIndex % GLYPHS.length]!;
+    const glyph = pieceGlyph(rs, p);
     const mesh = new Mesh(pieceGeo, pieceMaterial(color, glyph));
     mesh.userData.pieceId = p.id;
     mesh.castShadow = true;
@@ -435,7 +441,7 @@ export function buildPuzzle(state: State, paletteTheme: string): void {
     targets.set(p.id, { pos: tp.clone(), rot: mesh.rotation.y, lift: 0 });
   }
   // hang this puzzle's goal image in the frame on the wall
-  paintGoal(state, palette);
+  paintGoal(state);
   artMat.map = goalTex;
   artMat.color.set(0xffffff); // the base tint would darken the mapped art
   goalReady = true;
@@ -501,6 +507,15 @@ export function resetCamera(): void { frameKey = ""; }
 /** Syncs visuals from a rules snapshot (render.js update): targets, lift, the placement sparkles. */
 export function sync(state: State): void {
   const rs = state.ruleset;
+  if (rs.orderedReveal) {
+    let revealChanged = false;
+    ghostMeshes.forEach((ghost, cell) => {
+      const revealed = Rules.isCellRevealed(state, cell);
+      if (ghost.visible !== revealed) revealChanged = true;
+      ghost.visible = revealed;
+    });
+    if (revealChanged) paintGoal(state);
+  }
   let newlyPlaced = 0;
   for (const p of state.pieces) {
     const v = pieces.get(p.id);
@@ -644,8 +659,8 @@ function surface(path: string, repeat: [number, number], apply: () => void): Tex
 }
 /** Procedural surfaces at the look's texture budget (render.js _applyDetail). */
 function applyDetail(): void {
-  const on = !!look?.detailed;
-  const px = look?.budget.texture ?? 256;
+  const px = look?.budget.texture ?? 0;
+  const on = !!look?.detailed && px > 0;
   const wood = on ? surface(`assets/textures/wood-${px}.webp`, [3, 2], applyDetail) : null;
   const stone = on ? surface(`assets/textures/stone-${px}.png`, [2, 2], applyDetail) : null;
   const felt = on ? surface(`assets/textures/felt-${px}.png`, [4, 2], applyDetail) : null;

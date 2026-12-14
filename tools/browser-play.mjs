@@ -22,6 +22,8 @@ const args = process.argv.slice(2);
 const dir = resolve(args[0] && !args[0].startsWith('--') ? args[0] : '.');
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
 const shots = opt('--shots', null);
+// Software-rendered Chrome (the cluster) draws a frame in seconds, so the UI answers a click late: scale every pause.
+const WAIT_SCALE = Number(opt('--wait-scale', process.env.WAIT_SCALE || '4'));
 
 function findPlaywright() {
   const roots = [dir, resolve(dir, '..'), ...readdirSync(resolve(dir, '..')).map((d) => resolve(dir, '..', d))];
@@ -74,7 +76,7 @@ const desktop = [
   ['reload'], ['until', 'Welcome back'], ['shot', 'welcome-back'], ['role', 'Resume round'], ['wait', 2000], ['expect', '2/4 placed'],
   ...solve(lesson.seed, lesson.ruleset, 2), ['until', 'Mosaic complete!'], ['wait', 800], ['shot', 'results'],
   ['role', 'Title'], ['wait', 1000], ['role', 'Play'], ['wait', 800], ['role', 'Practice'], ['wait', 800], ['role', 'Relaxed (3x3)'], ['wait', 800],
-  ['role', 'Start'], ['wait', 2500], ['key', 'KeyH'], ['wait', 600], ['expect', '1/9 placed'], ['shot', 'play'], ['key', 'Escape'], ['wait', 800],
+  ['role', 'Start'], ['wait', 2500], ['key', 'KeyH'], ['wait', 600], ['expect', '0/9 placed'], ['shot', 'play'], ['key', 'Escape'], ['wait', 800],
   ['expect', 'Paused'], ['shot', 'paused'], ['role', 'Leave round'], ['wait', 1000], ['expect', 'Daily challenge'],
 ];
 const phone = [
@@ -85,8 +87,9 @@ const phone = [
   ['expect', 'Daily challenge'],
 ];
 const landscape = [
-  ['shot', 'title'], ['role', 'Daily challenge'], ['wait', 1000], ['role', 'Start'], ['wait', 3000], ['shot', 'play'],
-  ['hints', 'Mosaic complete!'], ['wait', 800], ['shot', 'results'],
+  ['shot', 'title'], ['role', 'Play'], ['wait', 1000], ['role', 'Practice'], ['wait', 800],
+  ['role', 'Relaxed (3x3)'], ['wait', 800], ['role', 'Start'], ['wait', 3000],
+  ['role', 'Hint'], ['wait', 500], ['expect', '0/9 placed'], ['shot', 'play'],
 ];
 const views = [
   { name: 'desktop', viewport: { width: 1366, height: 768 }, steps: desktop },
@@ -112,35 +115,49 @@ for (const v of views) {
   await page.goto(url, { waitUntil: 'load', timeout: 120000 });
   const started = await page.waitForFunction(() => ['running', 'error'].includes(document.documentElement.dataset.starhermit), null, { timeout: 90000 }).then(() => true, () => false);
   await page.waitForTimeout(4000); // the first press can be lost while the runtime starts up
-  const press = async (loc) => (v.hasTouch ? loc.tap({ timeout: 10000 }) : loc.click({ timeout: 10000 }));
+  if (process.env.FPS_PROBE) console.log(`# ${v.name} rAF frames in 5 s: ` + await page.evaluate(() => new Promise((r) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 5000 ? requestAnimationFrame(f) : r(n); }; requestAnimationFrame(f); })));
+  // A slow software frame can merge a click's down and up into one frame, and the UI then never sees the press: hover first, hold the press across frames.
+  let cdp = null;
+  const press = async (loc) => {
+    await loc.scrollIntoViewIfNeeded({ timeout: 10000 });
+    const box = await loc.boundingBox({ timeout: 10000 });
+    if (!box) throw new Error('locator has no box');
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (v.hasTouch) {
+      cdp ??= await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await page.waitForTimeout(450);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(450);
+      await page.mouse.down();
+      await page.waitForTimeout(450);
+      await page.mouse.up();
+    }
+  };
   const seen = async (text) => (await page.getByText(text).count().catch(() => 0)) > 0 || (await page.getByLabel(text).count().catch(() => 0)) > 0;
   const waitStart = () => page.waitForFunction(() => ['running', 'error'].includes(document.documentElement.dataset.starhermit), null, { timeout: 90000 }).then(() => true, () => false);
   const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   for (const [op, a] of v.steps) {
     try {
       if (op === 'key') { await page.keyboard.down(a); await page.waitForTimeout(80); await page.keyboard.up(a); await page.waitForTimeout(80); }
-      if (op === 'wait') await page.waitForTimeout(a);
+      if (op === 'wait') await page.waitForTimeout(a * WAIT_SCALE);
       if (op === 'role') await press(page.getByRole('button', { name: a, exact: true }).first());
       if (op === 'piece') await press(page.getByRole('button', { name: new RegExp('^' + esc(a)) }).first());
       if (op === 'reload') { await page.reload({ waitUntil: 'load' }); await waitStart(); await page.waitForTimeout(4000); }
       if (op === 'until') {
         let ok = false;
         for (let i = 0; i < 60 && !ok; i++) { ok = await seen(a); if (!ok) await page.waitForTimeout(500); }
-        if (!ok) problems.push(`never saw "${a}"`);
-      }
-      if (op === 'hints') {
-        let ok = false;
-        for (let i = 0; i < 80 && !ok; i++) {
-          // the last hint ends the round: the results replace the rail while the loop looks
-          await press(page.getByRole('button', { name: 'Hint', exact: true }).first()).catch(() => undefined);
-          await page.waitForTimeout(350);
-          ok = await seen(a);
-        }
-        if (!ok) problems.push(`never reached "${a}"`);
+        if (!ok) problems.push(`never saw "${a}" [dom: ${(await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 300) + ' || ' + [...document.querySelectorAll('[aria-live],[role=status],[role=alert]')].map((e) => e.textContent).join(' ; ').slice(0, 300)).catch((e) => String(e)))}]`);
       }
       if (op === 'expect' && !(await seen(a))) problems.push(`expected "${a}" on screen`);
       if (op === 'shot' && shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `${v.name}-${a}.png`) }); }
-    } catch (e) { problems.push(`${op} ${typeof a === 'string' ? a : JSON.stringify(a)}: ${e.message.split('\n')[0]}`); }
+    } catch (e) {
+      const names = await page.getByRole('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') || e.textContent || '')).catch(() => []);
+      if (!problems.some((q) => q.startsWith('DETAIL'))) problems.push('DETAIL ' + e.message.split('\n').slice(0, 14).join(' // '));
+      problems.push(`${op} ${typeof a === 'string' ? a : JSON.stringify(a)}: ${e.message.split('\n')[0]} [buttons: ${names.slice(0, 14).join(' | ').replace(/\n/g, ' ')}]`);
+    }
   }
   const state = await page.evaluate(() => document.documentElement.dataset.starhermit ?? '');
   const ok = started && state === 'running' && problems.length === 0;

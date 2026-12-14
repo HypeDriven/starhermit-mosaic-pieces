@@ -1,0 +1,66 @@
+# viewport 390x844@3
+until 300 =Play
+frames 25
+touch =Play
+until 90 Choose a mode
+frames 10
+touch =Challenge
+until 90 =Ordered Reveal
+frames 10
+touch =Ordered Reveal
+until 60 Expected duration
+frames 10
+touch =Start
+until 120 0/9 placed
+frames 20
+touch Toggle actions panel
+until 60 Board cells
+expect Cell column 1 row 1, goal 1 tile
+expect Covered cell column 2 row 1
+expect Covered cell column 1 row 2
+save covered
+touch Piece 1,
+frames 8
+touch Cell column 1 row 1,
+frames 8
+expect 1/9 placed
+expect Cell column 2 row 1, goal 2 tile
+expect Cell column 1 row 2, goal 4 tile
+expect Covered cell column 2 row 2
+save neighbors
+touch Piece 2,
+frames 8
+touch Cell column 2 row 1,
+frames 8
+expect 2/9 placed
+expect Cell column 2 row 2, goal 5 tile
+save connected
+touch Piece 3,
+frames 8
+touch Cell column 3 row 1,
+frames 8
+touch Piece 4,
+frames 8
+touch Cell column 1 row 2,
+frames 8
+touch Piece 5,
+frames 8
+touch Cell column 2 row 2,
+frames 8
+touch Piece 6,
+frames 8
+touch Cell column 3 row 2,
+frames 8
+touch Piece 7,
+frames 8
+touch Cell column 1 row 3,
+frames 8
+touch Piece 8,
+frames 8
+touch Cell column 2 row 3,
+frames 8
+touch Piece 9,
+frames 8
+touch Cell column 3 row 3,
+until 120 Mosaic complete!
+save completed

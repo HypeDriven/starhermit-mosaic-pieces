@@ -1,0 +1,27 @@
+# viewport 390x844
+until 300 =Play
+frames 25
+touch =Play
+until 90 Choose a mode
+frames 10
+touch =Practice
+until 90 Relaxed play
+frames 10
+touch Relaxed (3x3)
+until 90 Expected duration
+frames 10
+touch =Start
+until 120 0/9 placed
+frames 25
+touch =Goal image
+until 90 =Goal image 4
+save picture-quarters
+touch =Goal image 4
+until 90 =Back
+frames 12
+save picture-zoom
+touch =Back
+until 90 =Goal image 1
+frames 12
+touch =Close
+until 90 0/9 placed

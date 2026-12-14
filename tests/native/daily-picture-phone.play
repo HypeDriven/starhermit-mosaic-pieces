@@ -1,0 +1,16 @@
+# viewport 390x844
+until 300 =Daily challenge
+frames 25
+touch =Daily challenge
+until 90 Expected duration
+frames 10
+touch =Start
+until 120 =Goal image
+frames 25
+touch =Goal image
+until 90 =Goal image 4
+save daily-picture
+touch =Goal image 4
+until 90 =Back
+frames 12
+save daily-detail
