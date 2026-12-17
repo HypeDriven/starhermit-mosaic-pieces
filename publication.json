@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:04.375568+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-16T17:48:37.172541+00:00",
+    "coverArtUpdatedAt": "2026-12-17T15:32:03.447359+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-16T17:48:37.157328+00:00",
+      "deployedAt": "2026-12-17T15:32:03.434549+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.62.0",
+      "engineVersion": "1.71.0",
       "deployWarning": null
     },
     "description": "Place and rotate scattered ceramic tiles to restore a complete mosaic on a gallery worktable.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-16T17:48:37.310Z",
-  "sourceCommit": "4d0c614f13c05e9ec5bb6a39b2429c9fdc40a1cd",
-  "bytesReceived": 7488708,
-  "archiveSha256": "e6bd1b9a422f6e8643cba43feba2180d0819f0fb5af2c8bc2be8a0f067a88357",
+  "publishedAt": "2026-12-17T15:32:03.577Z",
+  "sourceCommit": "b845ff9e65dc4ef598214781d99fbaf47d9c2caf",
+  "bytesReceived": 7488566,
+  "archiveSha256": "4c0788cf13dd91c299c9f5a8b04ed5c9ea261497fe83a8bd6cfbdb6f8f520184",
   "indexSha256": "323f220eff83c13bc823ede905a43e2710d3f77433805bd3943a0a1dcbc5e333",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 7488708,
+    "bytesReceived": 7488566,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.62.0",
+    "engineVersion": "1.71.0",
     "deployWarning": null
   },
   "liveVerification": {
